@@ -4,6 +4,7 @@ import struct
 import time
 import uart_protocol
 import queue
+import os
 
 
 # Bind protocol constants from generated module
@@ -73,6 +74,7 @@ class UART_COMMS:
 		self._hb_thread = None
 		self._rx_thread = None
 		self._events = queue.Queue()
+		self._uart_debug_tx = os.environ.get("UART_DEBUG_TX", "0") == "1"
 
 		self.ser = serial.Serial(
 			port=self.port,
@@ -80,7 +82,11 @@ class UART_COMMS:
 			parity=serial.PARITY_NONE,
 			stopbits=serial.STOPBITS_ONE,
 			bytesize=serial.EIGHTBITS,
-			timeout=0.5,
+			xonxoff=False,
+			rtscts=False,
+			dsrdtr=False,
+			# Keep reads short so handshake/heartbeat loops can react quickly.
+			timeout=0.05,
 		)
 
 	# ----------------------------
@@ -153,35 +159,58 @@ class UART_COMMS:
 			return msg_type, payload_type, payload
 		return None
 
-	def _send_packet(self, msg_type, payload=None, payload_type=PAYLOAD_TYPE.PAYLOAD_NONE):
-		pkt = self._build_packet(msg_type, payload, payload_type)
+	def _write_bytes(self, pkt: bytes, tag: str = "TX"):
 		with self._write_lock:
 			self.ser.write(pkt)
+			# Ensure bytes are pushed out to the UART immediately while debugging
+			# handshake timing and analyzer captures.
+			self.ser.flush()
+		if self._uart_debug_tx:
+			hex_bytes = " ".join(f"{b:02X}" for b in pkt)
+			print(f"[UART {tag}] {hex_bytes}")
+
+	def _send_packet(self, msg_type, payload=None, payload_type=PAYLOAD_TYPE.PAYLOAD_NONE):
+		pkt = self._build_packet(msg_type, payload, payload_type)
+		self._write_bytes(pkt)
 
 	# ----------------------------
 	# Handshake and heartbeat
 	# ----------------------------
 	def handshake(self, overall_timeout_s=5.0, resend_interval_s=0.5) -> bool:
 		ack_packet = self._build_packet(MODE.UART_MSG_ACK)
+		# Clear stale bytes from previous sessions before initiating handshake.
+		try:
+			self.ser.reset_input_buffer()
+		except Exception:
+			pass
+		try:
+			self.ser.reset_output_buffer()
+		except Exception:
+			pass
+
+		# Send immediately so the control board does not wait for first resend interval.
+		self._write_bytes(ack_packet, "HS-INIT")
 		start_time = time.monotonic()
 		last_send = start_time
 
 		while (time.monotonic() - start_time) < overall_timeout_s:
 			pkt = self._read_packet(timeout_s=0.2)
-			if pkt and pkt[0] == MODE.UART_MSG_ACK:
-				# Echo ACK back to confirm link
-				with self._write_lock:
-					self.ser.write(ack_packet)
+			if pkt:
+				msg_type = pkt[0]
+				# Always ACK any valid packet while handshaking so control can relink
+				# even when its first observed packet is not UART_MSG_ACK.
+				self._write_bytes(ack_packet, "HS-ECHO")
 
-				self.connected = True
-				# Start background heartbeat TX and RX processing
-				self.start_link_maintenance()
-				return True
+				# Consider handshake complete only on explicit ACK from control.
+				if msg_type == MODE.UART_MSG_ACK:
+					self.connected = True
+					# Start background heartbeat TX and RX processing
+					self.start_link_maintenance()
+					return True
 
 			now = time.monotonic()
 			if (now - last_send) >= resend_interval_s:
-				with self._write_lock:
-					self.ser.write(ack_packet)
+				self._write_bytes(ack_packet, "HS-RESEND")
 				last_send = now
 
 			time.sleep(0.05)
@@ -192,8 +221,7 @@ class UART_COMMS:
 		interval = 1.0 / self.heartbeat_f
 		pkt = self._build_packet(MODE.UART_MSG_HEARTBEAT)
 		while not self._stop_event.is_set():
-			with self._write_lock:
-				self.ser.write(pkt)
+			self._write_bytes(pkt, "HB")
 			time.sleep(interval)
 
 	def _start_heartbeat(self):

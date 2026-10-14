@@ -30,7 +30,7 @@
 
 // Heartbeat timeout used by both control and stim boards (milliseconds)
 #ifndef HEARTBEAT_TIMEOUT_MS
-#define HEARTBEAT_TIMEOUT_MS 300
+#define HEARTBEAT_TIMEOUT_MS 600
 #endif
 
 //--------------------------------------------------------------------------------------------------
@@ -78,19 +78,30 @@ typedef enum ERROR_CODES{
 
 // UART message types
 enum UART_MSG_TYPE : uint8_t {
-    UART_MSG_NONE          = 0x00,    // No/invalid message (parser failure)
+    UART_MSG_NONE           = 0x00,   // No/invalid message (parser failure)
     UART_MSG_HEARTBEAT      = 0x01,   // Heartbeat packet
     UART_MSG_SHUTDOWN       = 0x02,   // Emergency shutdown request
-    UART_MSG_STIM           = 0x03,   // Update internal values/configurations
-    UART_MSG_RECORD         = 0x04,   // Update stimulation amplitude
-    UART_MSG_UPDATE_WIDTH   = 0x05,   // Update internal values/configurations
-    UART_MSG_UPDATE_AMP     = 0x06,   // Update stimulation amplitude
+    UART_MSG_STIM           = 0x03,   // Enter stimulation mode (no payload)
+    UART_MSG_RECORD         = 0x04,   // Enter recording mode (no payload)
+    UART_MSG_UPDATE_WIDTH   = 0x05,   // Update pulse width (payload: int32 BE)
+    UART_MSG_UPDATE_AMP     = 0x06,   // Update stimulation amplitude (payload: float32 BE)
     UART_MSG_ACK            = 0x07,   // Handshake acknowledgement packet
     UART_MSG_ERROR          = 0x08,   // Protocol error report
     UART_MSG_GET_PARAMS     = 0x09,   // Request stim parameters (no payload)
+    UART_MSG_START_STIM     = 0x0A,   // Start/stop stimulation toggle (no payload)
     UART_MSG_SEND_WIDTH     = 0x0B,   // Send width only (payload: int32 BE)
     UART_MSG_SEND_AMP       = 0x0C,   // Send amplitude only (payload: float32 BE)
-    UART_MSG_START          = 0x0D    // Exit safe state (no payload)
+    UART_MSG_UNLOCK         = 0x0D,   // Exit safe state / clear interlock (no payload)
+    UART_MSG_READY          = 0x0E,   // Control->Stim: Pi linked and system ready (no payload)
+    UART_MSG_STATUS         = 0x0F,   // Status event (payload: int32 STATUS_CODE or BYTES)
+    UART_MSG_UPDATE_FREQ    = 0x10,   // Update stimulation frequency (Hz)
+    UART_MSG_UPDATE_BURST   = 0x11,   // Update burst length (microseconds)
+    UART_MSG_SEND_FREQ      = 0x12,   // Send frequency only
+    UART_MSG_SEND_BURST     = 0x13,   // Send burst length only
+    // Trigger source selection (no payload)
+    UART_MSG_TRIG_INTERNAL  = 0x14,   // Select internal trigger generation on stim board
+    UART_MSG_TRIG_EXTERNAL  = 0x15,   // Select external trigger source; disable internal pulses
+    UART_MSG_READY_ACK      = 0x16    // Stim->Control: confirms receipt of READY
 };
 
 // Payload types indicate how payload bytes should be interpreted
@@ -108,7 +119,44 @@ enum SHUTDOWN_SRC : int32_t {
     SHUTDOWN_SRC_UNKNOWN = 0,
     SHUTDOWN_SRC_CONTROL = 1,
     SHUTDOWN_SRC_STIM    = 2,
-    SHUTDOWN_SRC_PI      = 3
+    SHUTDOWN_SRC_PI      = 3,
+    SHUTDOWN_SRC_CONTROL_PI_HEARTBEAT_LOSS   = 4,
+    SHUTDOWN_SRC_CONTROL_STIM_HEARTBEAT_LOSS = 5,
+    SHUTDOWN_SRC_STIM_CONTROL_HEARTBEAT_LOSS   = 6
+};
+
+// Generic status codes (sent via UART_MSG_STATUS as PAYLOAD_INT32 unless noted)
+// Range 1..99 reserved for Stim events, 100..199 for Control events.
+enum STATUS_CODE : int32_t {
+    // Stim board status
+    STATUS_INTERLOCK_ON   = 1,
+    STATUS_INTERLOCK_OFF  = 2,
+    STATUS_STIM_ON        = 3,
+    STATUS_STIM_OFF       = 4,
+    STATUS_DAC_VALUE_SET  = 5,
+    STATUS_DAC_ZEROED     = 6,
+
+    // Control board status (routine activations and link events)
+    STATUS_CTRL_SHUTDOWN_RTN      = 100,
+    STATUS_CTRL_STIM_RTN          = 101,
+    STATUS_CTRL_AMP_RTN           = 102,
+    STATUS_CTRL_STIM_LINK_UP      = 103,
+
+    // Control-reported global system state
+    STATUS_SYSTEM_SAFE_LOCKED     = 110,
+    STATUS_SYSTEM_IDLE_UNLOCKED   = 111,
+    STATUS_SYSTEM_STIMULATING     = 112,
+    STATUS_SYSTEM_RECORDING       = 113,
+};
+
+// Shared high-level system states used by Control and Stim to reason
+// about the overall mode of the system. These are reported to the Pi
+// via STATUS_SYSTEM_* codes above.
+enum SYSTEM_STATE : int32_t {
+    SYSTEM_SAFE_LOCKED    = 0,
+    SYSTEM_IDLE_UNLOCKED  = 1,
+    SYSTEM_STIMULATING    = 2,
+    SYSTEM_RECORDING      = 3,
 };
 
 //--------------------------------------------------------------------------------------------------

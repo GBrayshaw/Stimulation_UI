@@ -298,8 +298,8 @@ class AppUI:
                 self.control_uart = UART_COMMS(port=self.control_board_serial, baudrate=9600)
             ok = False
             try:
-                # Keep handshake short to avoid blocking the UI loop
-                ok = self.control_uart.handshake(overall_timeout_s=0.5, resend_interval_s=0.25)
+                # Keep attempts responsive but long enough to bridge board startup jitter.
+                ok = self.control_uart.handshake(overall_timeout_s=1.5, resend_interval_s=0.1)
             except Exception as e:
                 ok = False
             if ok:
