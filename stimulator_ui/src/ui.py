@@ -150,7 +150,7 @@ class AppUI:
         self.trigger_external_radio.pack(anchor="center", padx=10, pady=1)
 
         # Control actions stacked vertically
-        self.start_but = Button(self.right_panel, text="Unlock Interlocks", command=self.start_system,
+        self.start_but = Button(self.right_panel, text="Power Up Amplifier", command=self.start_system,
                 width=16, height=2, state=DISABLED)
         self.start_but.pack(padx=5, pady=(12, 4))
         self.start_stim_but = Button(self.right_panel, text="Start Stim", command=self.start_stim,
@@ -427,6 +427,10 @@ class AppUI:
             except Exception:
                 pass
             self.control_uart = None
+            # The board enters safe state on link loss and stays locked until UNLOCK
+            self.interlocks_on = True
+            self.stim_on = False
+            self.external_stim_latched = False
             # Reset UI displayed values to placeholders
             try:
                 self.stim_amplitude_var.set("Stim Amplitude: — uA")
@@ -482,6 +486,22 @@ class AppUI:
                     # After any shutdown, enable Unlock Interlocks if still connected
                     try:
                         self.external_stim_latched = False
+                        if self.control_uart:
+                            self.interlocks_on = True
+                            self.stim_on = False
+                            self.update_control_button_states()
+                    except Exception:
+                        pass
+                elif ev.get("type") == "estop_button":
+                    self.log_event("EMERGENCY STOP: External e-stop button pressed on control board")
+                    try:
+                        self.external_stim_latched = False
+                        if self.control_uart:
+                            self.control_uart.send_shutdown()
+                        self.log_event("EMERGENCY STOP: Sent shutdown sequence to control board")
+                    except Exception as e:
+                        self.log_event(f"EMERGENCY STOP: Failed to send shutdown: {e}")
+                    try:
                         if self.control_uart:
                             self.interlocks_on = True
                             self.stim_on = False
@@ -1124,6 +1144,12 @@ class AppUI:
                 self.stimulation_ui()
         except Exception as e:
             self.log_event(f"Failed to send mode change: {e}")
+        
+        # Update button labels based on new mode
+        try:
+            self.update_control_button_states()
+        except Exception:
+            pass
 
     def toggle_pc_user(self):
         if not self.user_board:
@@ -1196,14 +1222,12 @@ class AppUI:
             self.pc_mode_pc_radio.config(state=NORMAL)
         except Exception:
             pass
+        # recording_ui() disables this; it must be restored on return to Stimulation
+        self.done_but.config(state=NORMAL)
         self.poll_status_but.config(state=NORMAL)
         self.start_but.config(state=NORMAL)
-        # Start Stim availability is still subject to interlocks/mode in
-        # update_control_button_states; default to disabled until STATUS.
-        try:
-            self.start_stim_but.config(state=DISABLED, text="Start Stim")
-        except Exception:
-            pass
+        # Start Stim availability is still subject to interlocks/mode.
+        self.update_control_button_states()
 
     def pc_mode_ui(self):
         self.stim_up_but.config(state=DISABLED)
@@ -1248,7 +1272,12 @@ class AppUI:
             pass
         self._set_mode_controls_state(NORMAL)
         self.start_but.config(state=NORMAL)
-        self.start_stim_but.config(state=NORMAL)
+        try:
+            if self.mode_var.get() == 1:
+                self.done_but.config(state=NORMAL)
+        except Exception:
+            pass
+        self.update_control_button_states()
 
     def update_stim_amplitude(self, event):
         """Update the pending stimulation amplitude from the entry box."""
@@ -1405,9 +1434,27 @@ class AppUI:
         self.done_but.config(state=NORMAL)
         self.poll_status_but.config(state=NORMAL)
         self.update_control_button_states()
+        # Controls are enabled wholesale above; re-apply the selected mode's restrictions.
+        try:
+            if self.mode_var.get() == 0:
+                self.recording_ui()
+        except Exception:
+            pass
 
     def update_control_button_states(self):
         """Enable/disable control action buttons based on interlock/stim state."""
+        # Update button text based on mode (0 = Recording, 1 = Stimulation)
+        button_text = "Unlock Interlocks"
+        try:
+            if getattr(self, "mode_var", None) is not None:
+                mode_val = self.mode_var.get()
+                if mode_val == 0:
+                    button_text = "Power On Amplifier"
+                elif mode_val == 1:
+                    button_text = "Power On Stimulator"
+        except Exception:
+            pass
+
         # Interlocks determine availability of Unlock vs Start Stim
         if self.interlocks_on is True:
             # Interlocks engaged: cannot start stim; can unlock
@@ -1416,7 +1463,7 @@ class AppUI:
             except Exception:
                 pass
             try:
-                self.start_but.config(state=NORMAL)
+                self.start_but.config(state=NORMAL, text=button_text)
             except Exception:
                 pass
         elif self.interlocks_on is False:
@@ -1433,7 +1480,7 @@ class AppUI:
         else:
             # Unknown: conservative defaults (allow unlock, block start stim)
             try:
-                self.start_but.config(state=NORMAL)
+                self.start_but.config(state=NORMAL, text=button_text)
             except Exception:
                 pass
             try:
@@ -1449,12 +1496,6 @@ class AppUI:
                 self.start_stim_but.config(text="Start Stim")
         except Exception:
             pass
-
-    def _is_external_trigger_mode(self):
-        try:
-            return self.trigger_mode_var.get() == 1
-        except Exception:
-            return False
 
         # Enforce additional gating based on selected mode and active stimulation.
         try:
@@ -1473,8 +1514,8 @@ class AppUI:
                 # Only adjust mode controls in User mode; PC/User helpers manage their own state.
                 in_pc_mode = False
                 try:
-                    if getattr(self, "pc_user_switch_var", None) is not None:
-                        in_pc_mode = bool(self.pc_user_switch_var.get())
+                    if getattr(self, "pc_user_mode_var", None) is not None:
+                        in_pc_mode = self.pc_user_mode_var.get() == 1
                 except Exception:
                     in_pc_mode = False
 
@@ -1487,6 +1528,12 @@ class AppUI:
                         self._set_mode_controls_state(NORMAL)
         except Exception:
             pass
+
+    def _is_external_trigger_mode(self):
+        try:
+            return self.trigger_mode_var.get() == 1
+        except Exception:
+            return False
 
     def start_system(self):
         if not self.control_uart:
@@ -1694,7 +1741,19 @@ class AppUI:
             except Exception:
                 pass
             self.user_board = None
-            self.pc_user_switch.config(state=DISABLED)
+            try:
+                self.pc_mode_user_radio.config(state=DISABLED)
+                self.pc_mode_pc_radio.config(state=DISABLED)
+            except Exception:
+                pass
+            # Leaving PC mode here so its disabled parameter controls are restored
+            try:
+                if self.pc_user_mode_var.get() == 1:
+                    self.pc_user_mode_var.set(0)
+                    if self.control_uart:
+                        self.user_mode_ui()
+            except Exception:
+                pass
             self.reconnect_user_but.config(state=NORMAL)
 
     def _compute_peer_crc(self, msg_type: int, payload_type: int, payload_bytes: bytes) -> int:
