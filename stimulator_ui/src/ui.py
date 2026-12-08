@@ -3,6 +3,7 @@ from datetime import datetime
 from stim_io import UART_COMMS
 import uart_protocol
 from user_io import USER_COMMS
+from numeric_keypad import show_numeric_keypad
 import serial
 import serial.tools.list_ports
 import os
@@ -84,10 +85,12 @@ class AppUI:
         self.stim_amplitude_entry = Entry(master, state=DISABLED)
         self.stim_amplitude_entry.grid(row=1, column=2, padx=10, pady=10)
         self.stim_amplitude_entry.bind("<Return>", self.update_stim_amplitude)
+        self.stim_amplitude_entry.bind("<Button-1>", lambda e: self._show_keypad_for_field(self.stim_amplitude_entry, allow_decimal=True))
 
         self.pulse_width_entry = Entry(master, state=DISABLED)
         self.pulse_width_entry.grid(row=3, column=2, padx=10, pady=10)
         self.pulse_width_entry.bind("<Return>", self.update_pulse_width)
+        self.pulse_width_entry.bind("<Button-1>", lambda e: self._show_keypad_for_field(self.pulse_width_entry, allow_decimal=True))
 
         # Additional stimulation parameters: frequency and burst length
         self.max_stim_freq_var = StringVar()
@@ -103,6 +106,7 @@ class AppUI:
         self.stim_freq_down_but = Button(master, text="-", command=self.stim_freq_down, width=10, height=2, state=DISABLED)
         self.stim_freq_down_but.grid(row=5, column=1, padx=10, pady=5)
         self.stim_freq_entry.bind("<Return>", self.update_stim_freq)
+        self.stim_freq_entry.bind("<Button-1>", lambda e: self._show_keypad_for_field(self.stim_freq_entry, allow_decimal=True))
 
         self.burst_len_entry = Entry(master, state=DISABLED)
         # Align box with Stim Amplitude / Pulse Width boxes (entry column)
@@ -113,6 +117,7 @@ class AppUI:
         self.burst_len_down_but = Button(master, text="-", command=self.burst_len_down, width=10, height=2, state=DISABLED)
         self.burst_len_down_but.grid(row=7, column=1, padx=10, pady=5)
         self.burst_len_entry.bind("<Return>", self.update_burst_len)
+        self.burst_len_entry.bind("<Button-1>", lambda e: self._show_keypad_for_field(self.burst_len_entry, allow_decimal=False))
 
         # Parameter actions below all parameter boxes
         self.done_but = Button(master, text="Set Parameters", command=self.apply_settings, width=12, height=2)
@@ -266,6 +271,38 @@ class AppUI:
             self.update_plot()
         except Exception:
             pass
+
+    def _show_keypad_for_field(self, entry_field, allow_decimal=True):
+        """Open numeric keypad when an entry field is clicked on touchscreen."""
+        if entry_field.cget("state") == DISABLED:
+            return
+        
+        current_value = entry_field.get()
+        print(f"DEBUG UI: Opening keypad for field with current value: {current_value}")
+        result = show_numeric_keypad(self.master, current_value, allow_decimal)
+        
+        # Update field if user didn't cancel (result is not None)
+        # Empty string is a valid result
+        if result is not None:
+            print(f"DEBUG UI: Keypad returned value: {result}")
+            entry_field.delete(0, END)
+            entry_field.insert(0, result)
+            print(f"DEBUG UI: Entry field updated, calling update handler")
+            
+            # Determine which field this is and call the appropriate update handler
+            if entry_field == self.stim_amplitude_entry:
+                self.update_stim_amplitude(None)
+            elif entry_field == self.pulse_width_entry:
+                self.update_pulse_width(None)
+            elif entry_field == self.stim_freq_entry:
+                self.update_stim_freq(None)
+            elif entry_field == self.burst_len_entry:
+                self.update_burst_len(None)
+            else:
+                # Fallback to event_generate if we don't recognize the field
+                entry_field.event_generate("<Return>")
+        else:
+            print(f"DEBUG UI: Keypad cancelled (result is None)")
 
     def connect_control_board(self):
         # Backward-compatible entrypoint: kick off non-blocking auto-connect
