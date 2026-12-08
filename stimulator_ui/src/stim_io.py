@@ -258,6 +258,12 @@ class UART_COMMS:
 					self._events.put({"type": "shutdown", "source": shutdown_src})
 				except Exception:
 					pass
+			# Handle emergency stop button pressed on control board
+			elif msg_type == MODE.UART_MSG_ESTOP_BUTTON:
+				try:
+					self._events.put({"type": "estop_button"})
+				except Exception:
+					pass
 			# Receipts for echoed control requests (exclude heartbeat)
 			elif msg_type in (
 				MODE.UART_MSG_UNLOCK,

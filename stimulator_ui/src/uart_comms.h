@@ -102,6 +102,7 @@ enum UART_MSG_TYPE : uint8_t {
     UART_MSG_TRIG_INTERNAL  = 0x14,   // Select internal trigger generation on stim board
     UART_MSG_TRIG_EXTERNAL  = 0x15,   // Select external trigger source; disable internal pulses
     UART_MSG_READY_ACK      = 0x16    // Stim->Control: confirms receipt of READY
+    UART_MSG_ESTOP_BUTTON   = 0x17    // Control->Pi: physical emergency stop button pressed (no payload)
 };
 
 // Payload types indicate how payload bytes should be interpreted
